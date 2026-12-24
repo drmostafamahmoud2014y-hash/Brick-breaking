@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+<title>كسر الطوب 3D — 10 مستويات</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050913;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
+  #hud{position:fixed;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;z-index:20;pointer-events:none}
+  .tag{background:#0f172ad9;backdrop-filter:blur(8px);padding:6px 12px;border-radius:999px;font-weight:800;font-size:12px;border:1px solid #ffffff2b;box-shadow:0 6px 18px #0007}
+  #ruleBanner{position:fixed;top:48px;left:50%;transform:translateX(-50%);background:#0f172acc;border:1px solid #38bdf855;color:#bae6fd;padding:4px 14px;border-radius:999px;font-size:12px;font-weight:800;z-index:20;pointer-events:none;white-space:nowrap}
+  #hint{position:fixed;bottom:66px;left:50%;transform:translateX(-50%);color:#e2e8f0;background:#0f172acc;padding:6px 15px;border-radius:999px;font-size:12px;font-weight:700;z-index:20;pointer-events:none;white-space:nowrap}
+  #bottomActions{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:25;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;width:calc(100% - 16px);max-width:680px}
+  .btn{border:0;border-radius:12px;padding:8px 12px;font-weight:900;font-size:12px;cursor:pointer;color:#fff;background:#1e293be6;border:1px solid #ffffff36;box-shadow:0 6px 16px #0008;white-space:nowrap}
+  .btn:active{transform:scale(.96)}
+  .screen{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:#020617eb;backdrop-filter:blur(8px);color:#fff;z-index:40;text-align:center;padding:22px}
+  .screen.show{display:flex}
+  .screen h1{margin:0;font-size:31px;color:#4ade80}
+  .screen p{margin:0;font-size:15px;color:#e2e8f0;max-width:480px;line-height:1.65}
+  .primaryBtn{border:0;border-radius:14px;padding:12px 30px;font-size:18px;font-weight:900;background:linear-gradient(180deg,#4ade80,#16a34a);color:#052e16;cursor:pointer;box-shadow:0 6px 0 #14532d}
+  .lvlPicker{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;font-size:13px;color:#cbd5e1}
+  .lvlPicker select{background:#0f172a;color:#fff;border:1px solid #ffffff40;border-radius:10px;padding:7px 12px;font-weight:700}
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div class="tag" id="lvlHud">المستوى 1/10: بداية نيون</div>
+  <div class="tag" id="bricksHud">الطوب: 0</div>
+  <div class="tag" id="livesHud">الأرواح: ♥♥♥</div>
+  <div class="tag" id="scoreHud">النقاط: 0</div>
+  <div class="tag" id="comboHud">السلسلة: 0x</div>
+</div>
+<div id="ruleBanner">حرّك المسطرة واضغط «إطلاق / Space» لبدء الكورة</div>
+<div id="hint">اسحب بالماوس أو اللمس (أو الأسهم) لتحريك المسطرة — اضغط على الساحة لإطلاق الكورة</div>
+
+<div id="bottomActions">
+  <button class="btn" onclick="launchExtraBall()">🚀 إطلاق</button>
+  <button class="btn" id="pauseBtn" onclick="togglePause()">إيقاف مؤقت</button>
+  <button class="btn" id="muteBtn" onclick="toggleMute()">الصوت: ON</button>
+  <button class="btn" onclick="restartLevel()">إعادة المستوى</button>
+</div>
+
+<div class="screen show" id="startScreen">
+  <h1>كسر الطوب 3D</h1>
+  <p>10 مستويات متدرجة الصعوبة: طوب مدرّع، صفوف متحركة، ضغط نزول في المستويات العليا، أصوات كسر وارتداد، وقصاصات احتفالية عند إنهاء كل مستوى.</p>
+  <div class="lvlPicker">
+    <label for="startLevelSelect">اختر المستوى:</label>
+    <select id="startLevelSelect"></select>
+  </div>
+  <button class="primaryBtn" onclick="startGame()">ابدأ اللعب</button>
+</div>
+
+<div class="screen" id="endScreen">
+  <h1 id="endTitle">ممتاز!</h1>
+  <p id="endSub"></p>
+  <button class="primaryBtn" id="endBtn" onclick="handleEndAction()">المستوى التالي</button>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.169.0/build/three.module.js"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const BOARD_W = 22;
+const BOARD_D = 31;
+const HALF_W = BOARD_W / 2;
+const HALF_D = BOARD_D / 2;
+const PADDLE_Z = HALF_D - 2.3;
+const BALL_R = 0.56;
+const BRICK_W = 2.25;
+const BRICK_D = 1.05;
+const BRICK_H = 1.15;
+
+const LEVELS = [
+  { name: 'بداية نيون',       rows: 3, cols: 8,  speed: 15.5, paddleW: 5.8, maxHp: 1, moveAmp: 0,    descTimer: 0,  pattern: 'rows',     accent: 0x38bdf8 },
+  { name: 'صفوف مزدوجة',     rows: 4, cols: 8,  speed: 16.8, paddleW: 5.4, maxHp: 2, moveAmp: 0,    descTimer: 0,  pattern: 'checker',  accent: 0x22c55e },
+  { name: 'القلعة الحمراء',    rows: 5, cols: 8,  speed: 18.0, paddleW: 5.0, maxHp: 2, moveAmp: 0,    descTimer: 0,  pattern: 'fortress', accent: 0xf97316 },
+  { name: 'طوب متحرك',       rows: 5, cols: 8,  speed: 19.2, paddleW: 4.7, maxHp: 2, moveAmp: 1.35, descTimer: 0,  pattern: 'wave',     accent: 0xeab308 },
+  { name: 'درع الفولاذ',      rows: 6, cols: 8,  speed: 20.3, paddleW: 4.4, maxHp: 3, moveAmp: 0.8,  descTimer: 22, pattern: 'frame',    accent: 0xa855f7 },
+  { name: 'متاهة الكريستال',  rows: 6, cols: 8,  speed: 21.4, paddleW: 4.2, maxHp: 3, moveAmp: 1.6,  descTimer: 19, pattern: 'diamond',  accent: 0xec4899 },
+  { name: 'ضغط الجاذبية',     rows: 7, cols: 8,  speed: 22.5, paddleW: 3.9, maxHp: 3, moveAmp: 1.2,  descTimer: 15, pattern: 'chevrons', accent: 0x14b8a6 },
+  { name: 'عاصفة الارتداد',    rows: 7, cols: 8,  speed: 23.8, paddleW: 3.7, maxHp: 4, moveAmp: 2.0,  descTimer: 13, pattern: 'pillars',  accent: 0xf43f5e },
+  { name: 'حصن الليزر',       rows: 8, cols: 8,  speed: 25.0, paddleW: 3.5, maxHp: 4, moveAmp: 1.8,  descTimer: 11, pattern: 'spiral',   accent: 0x60a5fa },
+  { name: 'الذروة النهائية',   rows: 8, cols: 8,  speed: 26.5, paddleW: 3.25,maxHp: 4, moveAmp: 2.35, descTimer: 9,  pattern: 'boss',     accent: 0xfacc15 }
+];
+
+const pickerEl = document.getElementById('startLevelSelect');
+LEVELS.forEach((lvl, i) => {
+  const opt = document.createElement('option');
+  opt.value = i;
+  opt.textContent = `${i + 1}. ${lvl.name} (درع ${lvl.maxHp})`;
+  pickerEl.appendChild(opt);
+});
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x050913);
+
+const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.1, 320);
+function fitCamera() {
+  const aspect = innerWidth / innerHeight;
+  const fovV = THREE.MathUtils.degToRad(camera.fov);
+  const fovH = 2 * Math.atan(Math.tan(fovV / 2) * Math.max(0.45, aspect));
+  const targetH = (BOARD_D + 4.5) * (aspect < 1 ? 1.24 : 1.08);
+  const targetW = (BOARD_W + 3.2) * (aspect < 1 ? 1.18 : 1.08);
+  const dist = Math.max((targetH / 2) / Math.tan(fovV / 2), (targetW / 2) / Math.tan(fovH / 2));
+  camera.position.set(0, dist * 0.92, dist * 0.56);
+  camera.lookAt(0, 0, 1.2);
+}
+fitCamera();
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 1.05));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.45);
+dirLight.position.set(12, 36, 20);
+scene.add(dirLight);
+
+const board = new THREE.Mesh(
+  new THREE.BoxGeometry(BOARD_W, 0.9, BOARD_D),
+  new THREE.MeshStandardMaterial({ color: 0x0b1324, roughness: 0.72, metalness: 0.18 })
+);
+board.position.y = -0.45;
+scene.add(board);
+
+const wallMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.25, metalness: 0.5, emissive: 0x0284c7, emissiveIntensity: 0.35 });
+const wallT = 0.7, wallH = 1.3;
+const topWall = new THREE.Mesh(new THREE.BoxGeometry(BOARD_W + wallT * 2, wallH, wallT), wallMat);
+topWall.position.set(0, wallH * 0.5, -HALF_D - wallT * 0.5);
+const leftWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, BOARD_D), wallMat);
+leftWall.position.set(-HALF_W - wallT * 0.5, wallH * 0.5, 0);
+const rightWall = leftWall.clone();
+rightWall.position.x = HALF_W + wallT * 0.5;
+scene.add(topWall, leftWall, rightWall);
+
+const paddleMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.22, metalness: 0.4, emissive: 0xf59e0b, emissiveIntensity: 0.35 });
+const paddleMesh = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.85, 1.15), paddleMat);
+paddleMesh.position.set(0, 0.425, PADDLE_Z);
+scene.add(paddleMesh);
+
+const brickGroup = new THREE.Group();
+scene.add(brickGroup);
+const ballGroup = new THREE.Group();
+scene.add(ballGroup);
+
+const brickGeo = new THREE.BoxGeometry(BRICK_W, BRICK_H, BRICK_D);
+const ballGeo = new THREE.SphereGeometry(BALL_R, 16, 14);
+const ballMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.18, metalness: 0.25, emissive: 0x38bdf8, emissiveIntensity: 0.45 });
+
+const MAX_CONFETTI = 700;
+const confettiGeo = new THREE.PlaneGeometry(0.55, 0.3);
+const confettiMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+const confettiMesh = new THREE.InstancedMesh(confettiGeo, confettiMat, MAX_CONFETTI);
+confettiMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+confettiMesh.count = 0;
+scene.add(confettiMesh);
+const dummy = new THREE.Object3D();
+const tmpColor = new THREE.Color();
+let confetti = [];
+
+const HP_COLORS = [0x38bdf8, 0x22c55e, 0xf59e0b, 0xef4444];
+
+let levelIdx = 0;
+let score = 0;
+let combo = 0;
+let lives = 3;
+let state = 'menu';
+let paddleX = 0;
+let paddleW = 5.6;
+let bricks = [];
+let balls = [];
+let keys = { left: false, right: false };
+let pointerDown = false;
+let muted = false;
+let audioCtx = null;
+let noiseBuffer = null;
+let descTimer = 0;
+let elapsed = 0;
+let lastAudioTime = 0;
+
+function ensureAudio() {
+  if (muted) return;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  if (!noiseBuffer) {
+    const len = Math.floor(audioCtx.sampleRate * 0.25);
+    noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  }
+}
+
+function playTone(freq, endFreq, dur, type = 'sine', vol = 0.08) {
+  if (muted) return;
+  try {
+    ensureAudio();
+    const now = audioCtx.currentTime;
+    const t = Math.max(now, lastAudioTime);
+    lastAudioTime = Math.min(now + 0.25, t + 0.018);
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t); o.stop(t + dur + 0.01);
+  } catch (_) {}
+}
+
+function playPaddleBounceSound(hitOffset, speed) {
+  if (muted) return;
+  try {
+    ensureAudio();
+    const now = audioCtx.currentTime;
+    const t = Math.max(now, lastAudioTime);
+    lastAudioTime = Math.min(now + 0.25, t + 0.018);
+
+    const edgeFactor = Math.abs(hitOffset);
+    const speedFactor = THREE.MathUtils.clamp((speed - 14) / 14, 0, 1);
+    const baseFreq = 220 + edgeFactor * 165 + speedFactor * 95;
+
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(baseFreq, t);
+    o.frequency.exponentialRampToValueAtTime(baseFreq * 1.9, t + 0.065);
+    g.gain.setValueAtTime(0.11, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t); o.stop(t + 0.09);
+
+    if (noiseBuffer) {
+      const n = audioCtx.createBufferSource();
+      n.buffer = noiseBuffer;
+      const f = audioCtx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.setValueAtTime(900 + edgeFactor * 900, t);
+      f.Q.value = 2.4;
+      const ng = audioCtx.createGain();
+      ng.gain.setValueAtTime(0.045, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+      n.connect(f); f.connect(ng); ng.connect(audioCtx.destination);
+      n.start(t); n.stop(t + 0.05);
+    }
+  } catch (_) {}
+}
+
+function playBrickHitSound(remainingHp, comboCount) {
+  if (muted) return;
+  try {
+    ensureAudio();
+    const now = audioCtx.currentTime;
+    const t = Math.max(now, lastAudioTime);
+    lastAudioTime = Math.min(now + 0.25, t + 0.018);
+    const freq = 230 + remainingHp * 75 + Math.min(comboCount, 8) * 18;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(freq, t);
+    o.frequency.exponentialRampToValueAtTime(freq * 0.55, t + 0.075);
+    g.gain.setValueAtTime(0.055, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t); o.stop(t + 0.085);
+  } catch (_) {}
+}
+
+function playBrickBreakSound(maxHp, comboCount) {
+  if (muted) return;
+  try {
+    ensureAudio();
+    const now = audioCtx.currentTime;
+    const t = Math.max(now, lastAudioTime);
+    lastAudioTime = Math.min(now + 0.25, t + 0.018);
+
+    const pitchBoost = Math.min(comboCount, 12) * 38 + (maxHp - 1) * 55;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(520 + pitchBoost, t);
+    o.frequency.exponentialRampToValueAtTime(140, t + 0.11);
+    g.gain.setValueAtTime(0.065, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.115);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t); o.stop(t + 0.12);
+
+    if (noiseBuffer) {
+      const n = audioCtx.createBufferSource();
+      n.buffer = noiseBuffer;
+      const f = audioCtx.createBiquadFilter();
+      f.type = 'highpass';
+      f.frequency.setValueAtTime(1350 + maxHp * 240, t);
+      f.Q.value = 1.4;
+      const ng = audioCtx.createGain();
+      ng.gain.setValueAtTime(0.11, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+      n.connect(f); f.connect(ng); ng.connect(audioCtx.destination);
+      n.start(t); n.stop(t + 0.1);
+    }
+  } catch (_) {}
+}
+
+function spawnConfetti(x, y, z, hex) {
+  for (let i = 0; i < 6; i++) {
+    if (confetti.length >= MAX_CONFETTI) break;
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 2.5 + Math.random() * 7;
+    confetti.push({
+      x, y, z,
+      vx: Math.cos(ang) * spd,
+      vy: 4.5 + Math.random() * 7,
+      vz: Math.sin(ang) * spd,
+      rx: Math.random() * 6, ry: Math.random() * 6, rz: Math.random() * 6,
+      vrx: (Math.random() - 0.5) * 14, vry: (Math.random() - 0.5) * 14, vrz: (Math.random() - 0.5) * 14,
+      color: i === 0 ? 0xfde047 : hex,
+      life: 1.5 + Math.random() * 0.9
+    });
+  }
+}
+
+function updateConfetti(dt) {
+  let w = 0;
+  for (let i = 0; i < confetti.length; i++) {
+    const c = confetti[i];
+    c.life -= dt;
+    if (c.life <= 0) continue;
+    c.vy -= 15 * dt;
+    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+    if (c.y < 0.08) { c.y = 0.08; c.vy *= -0.25; c.vx *= 0.7; c.vz *= 0.7; }
+    c.rx += c.vrx * dt; c.ry += c.vry * dt; c.rz += c.vrz * dt;
+    confetti[w] = c;
+    dummy.position.set(c.x, c.y, c.z);
+    dummy.rotation.set(c.rx, c.ry, c.rz);
+    const sc = Math.min(1, c.life * 2.2);
+    dummy.scale.set(sc, sc, sc);
+    dummy.updateMatrix();
+    confettiMesh.setMatrixAt(w, dummy.matrix);
+    tmpColor.setHex(c.color);
+    confettiMesh.setColorAt(w, tmpColor);
+    w++;
+  }
+  confetti.length = w;
+  confettiMesh.count = w;
+  confettiMesh.instanceMatrix.needsUpdate = true;
+  if (confettiMesh.instanceColor) confettiMesh.instanceColor.needsUpdate = true;
+}
+
+function createBall(x, z, vx, vz, stuck = false) {
+  const mesh = new THREE.Mesh(ballGeo, ballMat);
+  mesh.position.set(x, BALL_R, z);
+  ballGroup.add(mesh);
+  balls.push({ x, z, vx, vz, stuck, mesh });
+}
+
+function clearLevelEntities() {
+  bricks.forEach(b => brickGroup.remove(b.mesh));
+  bricks = [];
+  balls.forEach(b => ballGroup.remove(b.mesh));
+  balls = [];
+}
+
+function colorBrickByHp(brick) {
+  const hex = HP_COLORS[Math.min(HP_COLORS.length - 1, Math.max(0, brick.hp - 1))];
+  brick.mesh.material.color.setHex(hex);
+  brick.mesh.material.emissive.setHex(hex);
+  brick.mesh.material.emissiveIntensity = brick.hp > 1 ? 0.25 : 0.1;
+}
+
+function shouldPlaceBrick(pattern, r, c, rows, cols) {
+  const midC = (cols - 1) / 2;
+  const distC = Math.abs(c - midC);
+  if (pattern === 'checker') return (r + c) % 2 === 0 || r === 0;
+  if (pattern === 'fortress') return !(r === rows - 1 && distC < 1.5);
+  if (pattern === 'wave') return r !== 2 || c % 2 === 0;
+  if (pattern === 'frame') return r === 0 || r === rows - 1 || c === 0 || c === cols - 1 || r === 2;
+  if (pattern === 'diamond') return distC + Math.abs(r - rows * 0.45) <= cols * 0.58;
+  if (pattern === 'chevrons') return (r + Math.floor(distC)) % 2 === 0 || r === 0;
+  if (pattern === 'pillars') return c % 2 === 0 || r < 2;
+  if (pattern === 'spiral') return (r * 3 + c) % 4 !== 0;
+  if (pattern === 'boss') return !(r >= rows - 2 && distC < 1.2);
+  return true;
+}
+
+function buildBricks(cfg) {
+  const gapX = 0.35;
+  const totalW = cfg.cols * BRICK_W + (cfg.cols - 1) * gapX;
+  const startX = -totalW / 2 + BRICK_W / 2;
+  const startZ = -HALF_D + 3.2;
+
+  for (let r = 0; r < cfg.rows; r++) {
+    for (let c = 0; c < cfg.cols; c++) {
+      if (!shouldPlaceBrick(cfg.pattern, r, c, cfg.rows, cfg.cols)) continue;
+      const hp = Math.min(cfg.maxHp, 1 + Math.floor((cfg.rows - 1 - r) / 2) + (cfg.pattern === 'boss' && r < 3 ? 1 : 0));
+      const mat = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.25 });
+      const mesh = new THREE.Mesh(brickGeo, mat);
+      const baseX = startX + c * (BRICK_W + gapX);
+      const z = startZ + r * (BRICK_D + 0.42);
+      mesh.position.set(baseX, BRICK_H * 0.5, z);
+      brickGroup.add(mesh);
+      const brick = { baseX, x: baseX, z, hp, maxHp: hp, phase: r * 0.6 + c * 0.25, mesh };
+      colorBrickByHp(brick);
+      bricks.push(brick);
+    }
+  }
+}
+
+function updateHud() {
+  const cfg = LEVELS[levelIdx];
+  document.getElementById('lvlHud').textContent = `المستوى ${levelIdx + 1}/${LEVELS.length}: ${cfg.name}`;
+  document.getElementById('bricksHud').textContent = `الطوب: ${bricks.length}`;
+  document.getElementById('livesHud').textContent = `الأرواح: ${'♥'.repeat(Math.max(0, lives))}`;
+  document.getElementById('scoreHud').textContent = `النقاط: ${score}`;
+  document.getElementById('comboHud').textContent = `السلسلة: ${combo}x`;
+
+  if (cfg.descTimer > 0 && state === 'run') {
+    const left = Math.max(0, Math.ceil(cfg.descTimer - descTimer));
+    document.getElementById('ruleBanner').textContent = `تحذير: نزول الطوب بعد ${left} ث — درع ${cfg.maxHp} — سرعة ${cfg.speed}`;
+  } else {
+    document.getElementById('ruleBanner').textContent = `المستوى ${levelIdx + 1}: درع الطوب ${cfg.maxHp} | حركة ${cfg.moveAmp > 0 ? 'نشطة' : 'ثابتة'}`;
+  }
+}
+
+function loadLevel(idx, keepScore = true) {
+  levelIdx = ((idx % LEVELS.length) + LEVELS.length) % LEVELS.length;
+  pickerEl.value = String(levelIdx);
+  if (!keepScore) { score = 0; lives = 3; }
+  combo = 0;
+  descTimer = 0;
+  elapsed = 0;
+  clearLevelEntities();
+
+  const cfg = LEVELS[levelIdx];
+  paddleW = cfg.paddleW;
+  paddleX = 0;
+  paddleMesh.scale.set(paddleW / 5.6, 1, 1);
+  paddleMesh.position.x = 0;
+
+  wallMat.color.setHex(cfg.accent);
+  wallMat.emissive.setHex(cfg.accent);
+
+  buildBricks(cfg);
+  createBall(0, PADDLE_Z - 1.25, 0, 0, true);
+  state = 'aim';
+  document.getElementById('pauseBtn').textContent = 'إيقاف مؤقت';
+  document.getElementById('endScreen').classList.remove('show');
+  updateHud();
+}
+
+function launchBalls() {
+  const cfg = LEVELS[levelIdx];
+  let launched = false;
+  for (const b of balls) {
+    if (b.stuck) {
+      const ang = -Math.PI / 2 + (Math.random() - 0.5) * 0.48;
+      b.vx = Math.cos(ang) * cfg.speed;
+      b.vz = Math.sin(ang) * cfg.speed;
+      b.stuck = false;
+      launched = true;
+    }
+  }
+  if (launched) {
+    state = 'run';
+    playTone(420, 740, 0.11, 'triangle', 0.08);
+    document.getElementById('hint').style.display = 'none';
+  }
+}
+
+window.launchExtraBall = () => {
+  if (state === 'aim') launchBalls();
+};
+window.startGame = () => {
+  ensureAudio();
+  document.getElementById('startScreen').classList.remove('show');
+  loadLevel(Number(pickerEl.value) || 0, false);
+};
+window.restartLevel = () => loadLevel(levelIdx, true);
+window.togglePause = () => {
+  if (state === 'run') { state = 'paused'; document.getElementById('pauseBtn').textContent = 'استئناف'; }
+  else if (state === 'paused') { state = 'run'; document.getElementById('pauseBtn').textContent = 'إيقاف مؤقت'; }
+};
+window.toggleMute = () => {
+  muted = !muted;
+  document.getElementById('muteBtn').textContent = muted ? 'الصوت: OFF' : 'الصوت: ON';
+};
+window.handleEndAction = () => {
+  if (state === 'win') loadLevel((levelIdx + 1) % LEVELS.length, true);
+  else loadLevel(0, false);
+};
+
+function setPaddleFromClientX(clientX) {
+  const norm = (clientX / innerWidth) * 2 - 1;
+  const maxX = HALF_W - paddleW * 0.5;
+  paddleX = THREE.MathUtils.clamp(norm * (HALF_W + 1.4), -maxX, maxX);
+  paddleMesh.position.x = paddleX;
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (state === 'menu' || state === 'win' || state === 'gameover') return;
+  ensureAudio();
+  pointerDown = true;
+  setPaddleFromClientX(e.clientX);
+  if (state === 'aim') launchBalls();
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!pointerDown || state === 'menu' || state === 'paused') return;
+  setPaddleFromClientX(e.clientX);
+});
+addEventListener('pointerup', () => { pointerDown = false; });
+
+addEventListener('keydown', (e) => {
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+  if (e.code === 'Space') {
+    if (state === 'aim') { e.preventDefault(); launchBalls(); }
+  }
+});
+addEventListener('keyup', (e) => {
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+});
+
+function showEnd(isWin) {
+  state = isWin ? 'win' : 'gameover';
+  const endScreen = document.getElementById('endScreen');
+  const title = document.getElementById('endTitle');
+  const sub = document.getElementById('endSub');
+  const btn = document.getElementById('endBtn');
+  if (isWin) {
+    const isLast = levelIdx === LEVELS.length - 1;
+    title.textContent = isLast ? 'ختمت الـ 10 مستويات! 🏆' : `المستوى ${levelIdx + 1} مكتمل! 🎉`;
+    sub.textContent = `النقاط: ${score} | الأرواح المتبقية: ${lives}`;
+    btn.textContent = isLast ? 'ابدأ من المستوى 1' : 'المستوى التالي';
+  } else {
+    title.textContent = 'انتهت المحاولات!';
+    sub.textContent = `وصلت للمستوى ${levelIdx + 1} بـ ${score} نقطة.`;
+    btn.textContent = 'إعادة من المستوى 1';
+  }
+  endScreen.classList.add('show');
+}
+
+let lastT = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.035, (now - lastT) / 1000);
+  lastT = now;
+
+  updateConfetti(dt);
+
+  if (state === 'aim' || state === 'run') {
+    const moveDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    if (moveDir !== 0) {
+      const maxX = HALF_W - paddleW * 0.5;
+      paddleX = THREE.MathUtils.clamp(paddleX + moveDir * 24 * dt, -maxX, maxX);
+      paddleMesh.position.x = paddleX;
+    }
+  }
+
+  if (state === 'aim') {
+    for (const b of balls) {
+      if (b.stuck) {
+        b.x = paddleX;
+        b.z = PADDLE_Z - 1.25;
+        b.mesh.position.set(b.x, BALL_R, b.z);
+      }
+    }
+  }
+
+  if (state === 'run') {
+    const cfg = LEVELS[levelIdx];
+    elapsed += dt;
+
+    if (cfg.moveAmp > 0) {
+      for (const br of bricks) {
+        br.x = br.baseX + Math.sin(elapsed * 1.6 + br.phase) * cfg.moveAmp;
+        br.x = THREE.MathUtils.clamp(br.x, -HALF_W + BRICK_W * 0.55, HALF_W - BRICK_W * 0.55);
+        br.mesh.position.x = br.x;
+      }
+    }
+
+    if (cfg.descTimer > 0) {
+      descTimer += dt;
+      if (descTimer >= cfg.descTimer) {
+        descTimer = 0;
+        for (const br of bricks) {
+          br.z += 1.25;
+          br.mesh.position.z = br.z;
+          if (br.z >= PADDLE_Z - 1.2) {
+            lives = 0;
+            updateHud();
+            showEnd(false);
+            return;
+          }
+        }
+        playTone(180, 110, 0.22, 'sawtooth', 0.08);
+      }
+    }
+
+    for (let i = balls.length - 1; i >= 0; i--) {
+      const b = balls[i];
+      if (b.stuck) continue;
+      b.x += b.vx * dt;
+      b.z += b.vz * dt;
+
+      if (b.x - BALL_R < -HALF_W) { b.x = -HALF_W + BALL_R; b.vx = Math.abs(b.vx); playTone(320, 420, 0.05, 'sine', 0.06); }
+      if (b.x + BALL_R > HALF_W)  { b.x = HALF_W - BALL_R;  b.vx = -Math.abs(b.vx); playTone(320, 420, 0.05, 'sine', 0.06); }
+      if (b.z - BALL_R < -HALF_D) { b.z = -HALF_D + BALL_R; b.vz = Math.abs(b.vz); playTone(360, 480, 0.05, 'sine', 0.06); }
+
+      const pHalfW = paddleW * 0.5;
+      if (b.vz > 0 && b.z + BALL_R >= PADDLE_Z - 0.58 && b.z - BALL_R <= PADDLE_Z + 0.58 && Math.abs(b.x - paddleX) <= pHalfW + BALL_R) {
+        const hitOffset = THREE.MathUtils.clamp((b.x - paddleX) / pHalfW, -1, 1);
+        const speed = Math.hypot(b.vx, b.vz);
+        const bounceAngle = -Math.PI / 2 + hitOffset * 1.05;
+        b.vx = Math.cos(bounceAngle) * speed;
+        b.vz = Math.sin(bounceAngle) * speed;
+        b.z = PADDLE_Z - 0.58 - BALL_R;
+        combo = 0;
+        playPaddleBounceSound(hitOffset, speed);
+        updateHud();
+      }
+
+      for (let j = bricks.length - 1; j >= 0; j--) {
+        const br = bricks[j];
+        const dx = b.x - br.x;
+        const dz = b.z - br.z;
+        const overlapX = BRICK_W * 0.5 + BALL_R - Math.abs(dx);
+        const overlapZ = BRICK_D * 0.5 + BALL_R - Math.abs(dz);
+        if (overlapX > 0 && overlapZ > 0) {
+          if (overlapX < overlapZ) {
+            b.x += dx >= 0 ? overlapX : -overlapX;
+            b.vx = -b.vx;
+          } else {
+            b.z += dz >= 0 ? overlapZ : -overlapZ;
+            b.vz = -b.vz;
+          }
+          br.hp -= 1;
+          combo += 1;
+          if (br.hp <= 0) {
+            const hex = HP_COLORS[Math.min(HP_COLORS.length - 1, br.maxHp - 1)];
+            spawnConfetti(br.x, BRICK_H * 0.7, br.z, hex);
+            brickGroup.remove(br.mesh);
+            bricks.splice(j, 1);
+            score += 100 * Math.max(1, combo);
+            playBrickBreakSound(br.maxHp, combo);
+          } else {
+            colorBrickByHp(br);
+            score += 30;
+            playBrickHitSound(br.hp, combo);
+          }
+          updateHud();
+          break;
+        }
+      }
+
+      if (b.z - BALL_R > HALF_D + 1.5) {
+        ballGroup.remove(b.mesh);
+        balls.splice(i, 1);
+      } else {
+        b.mesh.position.set(b.x, BALL_R, b.z);
+      }
+    }
+
+    if (balls.length === 0) {
+      lives -= 1;
+      combo = 0;
+      updateHud();
+      if (lives <= 0) {
+        showEnd(false);
+        return;
+      }
+      createBall(paddleX, PADDLE_Z - 1.25, 0, 0, true);
+      state = 'aim';
+    }
+
+    if (bricks.length === 0) {
+      for (let k = 0; k < 24; k++) {
+        spawnConfetti((Math.random() - 0.5) * BOARD_W * 0.8, 2.2, (Math.random() - 0.5) * BOARD_D * 0.6, HP_COLORS[k % HP_COLORS.length]);
+      }
+      playTone(520, 1040, 0.25, 'triangle', 0.1);
+      showEnd(true);
+      return;
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  fitCamera();
+  renderer.setSize(innerWidth, innerHeight);
+});
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
